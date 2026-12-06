@@ -17,7 +17,7 @@ async function decrypt(env, passcode) {
   return JSON.parse(new TextDecoder().decode(pt));
 }
 async function fetchEnv() {
-  const r = await fetch(`${FEED}?t=${Date.now()}`, {cache: 'no-store'});
+  const r = await fetch(`${FEED}?t=${Date.now()}`);
   if (!r.ok) throw new Error('feed HTTP ' + r.status);
   return r.json();
 }
