@@ -3,7 +3,7 @@
 // Encrypted feed (ciphertext only). Decrypted here with WebCrypto; nothing readable is published.
 const FEED = 'https://gist.githubusercontent.com/noxtom3000/c555d48709d596ffb0507ec86ee737ac/raw/phone-feed.enc.json';
 const K_PASS = 'tb_passcode', K_LAST = 'tb_last';
-const STALE_MS = 2 * 3600 * 1000, REFRESH_MS = 60000;
+const STALE_MS = 75 * 60 * 1000, REFRESH_MS = 60000;
 const $ = id => document.getElementById(id);
 let pass = null, busy = false, timer = null;
 
@@ -29,15 +29,45 @@ const cls = v => v > 0 ? 'up' : v < 0 ? 'down' : 'muted';
 const set = (id, text, c) => { const e = $(id); e.textContent = text; if (c !== undefined) e.className = e.className.replace(/\b(up|down|muted|side)\b/g, '').trim() + ' ' + c; };
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const trendHtml = t => { const m = {up: ['▲ up', 'up'], down: ['▼ down', 'down'], sideways: ['● sideways', 'side']}[t] || ['n/a', 'muted']; return `<span class="tr ${m[1]}">${m[0]}</span>`; };
+const chgHtml = v => v == null ? '' : `<span class="chg ${cls(v)}">${v > 0 ? '+' : ''}${v.toFixed(2)}%</span>`;
+const hm = sec => viennaTime(sec * 1000) + ((viennaDay(sec * 1000) === viennaDay(Date.now())) ? '' : ' ' + viennaDay(sec * 1000));
+const SESS = {'pre-market': 'PRE-MARKET', 'regular': 'OPEN', 'after-hours': 'AFTER-HOURS', 'closed': 'CLOSED'};
 const pct = v => (v == null ? '' : ` (${v > 0 ? '+' : ''}${v}%)`);
-const viennaTime = ms => new Intl.DateTimeFormat('en-GB', {timeZone: 'Europe/Vienna', hour: '2-digit', minute: '2-digit', hour12: false}).format(ms);
-const viennaDay = ms => new Intl.DateTimeFormat('en-GB', {timeZone: 'Europe/Vienna', day: 'numeric', month: 'short'}).format(ms);
+const viennaTime = ms => new Intl.DateTimeFormat('en-GB', {timeZone: 'Europe/Bratislava', hour: '2-digit', minute: '2-digit', hour12: false}).format(ms);
+const viennaDay = ms => new Intl.DateTimeFormat('en-GB', {timeZone: 'Europe/Bratislava', day: 'numeric', month: 'short'}).format(ms);
 
 function teamLine(t) {
   return `P&amp;L since start <b class="${cls(t.pnl)}">${money(t.pnl, true)}${pct(t.pnl_pct)}</b> · realized <b>${money(t.realized, true)}</b> / open <b>${money(t.unrealized ?? t.open_pnl, true)}</b> · closed trades <b>${t.trades}</b>`;
 }
 function coinRows(list, plain) {
   return list.map(c => `<div class="row"><span class="sym">${esc(plain ? c.symbol : c.symbol.replace('/USD', ''))}</span><span class="r"><span class="px">${price(c.price)}</span>${trendHtml(c.trend)}</span></div>`).join('');
+}
+
+function quoteRows(list, stock) {
+  return list.map(c => {
+    const asof = c.as_of_epoch ? hm(c.as_of_epoch) : null;
+    const src = stock && c.source_label ? ' · ' + c.source_label : '';
+    const sub = c.stale ? `<span class="down">⚠ STALE · last price ${asof || 'unknown'}</span>`
+      : asof ? `as of ${asof} CET${src}` : '';
+    const nm = stock ? c.symbol : c.symbol.replace('/USD', '');
+    return `<div class="row2"><div class="row"><span class="sym">${esc(nm)}</span><span class="r"><span class="px">${price(c.price)}</span>${chgHtml(c.chg_pct)}${trendHtml(c.trend)}</span></div><div class="asof">${sub}</div></div>`;
+  }).join('');
+}
+function stopHtml(p) {
+  const q = p.protection;
+  if (!q) return '';
+  if (q.state === 'ok') return `<span class="up">🛡 stop ${price(q.stop)} (GTC)</span>`;
+  if (q.state === 'exiting') return `<span class="down">⏳ SELL ORDER QUEUED — ${(q.exit_tif || []).includes('opg') ? 'sells at the market open' : 'selling at market'}</span>`;
+  if (q.state === 'day_only') return `<span class="down">⚠ stop ${price(q.stop)} expires today (day order)</span>`;
+  if (q.state === 'partial') return `<span class="down">⚠ PARTIAL STOP — ${q.qty_covered} of ${p.qty} shares covered</span>`;
+  return '<span class="down">⚠ NO STOP</span>';
+}
+function marketLine(m) {
+  if (!m) return '';
+  const nx = m.next_open ? Date.parse(m.next_open) : null;
+  const opens = nx ? ` · next open ${hm(nx / 1000)} CET` : '';
+  const what = {'pre-market': 'Pre-market trading — prices are live pre-market trades', 'regular': 'Market open', 'after-hours': 'After-hours trading', 'closed': 'Market closed — prices are the last trades'}[m.session] || m.session;
+  return `<b>${SESS[m.session] || esc(m.session)}</b> · ${what}${m.session === 'regular' ? '' : opens}`;
 }
 
 function render(d) {
@@ -50,23 +80,23 @@ function render(d) {
   m.className = 'mood ' + k;
   const label = {off: 'RISK-OFF', neu: 'NEUTRAL', on: 'RISK-ON'}[k];
   m.textContent = `Market mood: ${label}` + (d.regime && d.regime.text ? ` — ${d.regime.text}` : '');
-  set('cBal', money(d.crypto.balance)); $('cPnl').innerHTML = teamLine(d.crypto); $('coins').innerHTML = coinRows(d.coins);
+  set('cBal', money(d.crypto.balance)); $('cPnl').innerHTML = teamLine(d.crypto); $('coins').innerHTML = quoteRows(d.coins, false);
   const kr = d.kraken || {};
   set('kBal', money(kr.balance));
   $('kInfo').innerHTML = `P&amp;L since start <b class="${cls(kr.pnl)}">${money(kr.pnl, true)}${pct(kr.pnl_pct)}</b> · realized <b>${money(kr.realized, true)}</b> / open <b>${money(kr.open_pnl, true)}</b> · closed trades <b>${kr.trades ?? 0}</b> · fake money`;
   const kp = kr.open_positions || [];
   $('kPos').innerHTML = kp.length ? kp.map(p => `<div class="row"><span class="sym">${esc(p.symbol)}</span><span class="r">${p.qty} @ ${price(p.price)}<b class="${cls(p.unrealized)}">${money(p.unrealized, true)}</b></span></div>`).join('') : '<div class="sub">No open practice trades</div>';
-  set('sBal', money(d.stock.balance)); $('sPnl').innerHTML = teamLine(d.stock); $('stocks').innerHTML = coinRows(d.stocks, true);
+  set('sBal', money(d.stock.balance)); $('sPnl').innerHTML = teamLine(d.stock); $('stocks').innerHTML = quoteRows(d.stocks, true); $('mkt').innerHTML = marketLine(d.market);
   const ps = (d.positions || []);
   $('posHead').hidden = !ps.length;
-  $('positions').innerHTML = ps.map(p => `<div class="pos"><div class="l1"><span>${esc(p.symbol)}</span><span class="${cls(p.unrealized)}">${money(p.unrealized, true)}${pct(p.unrealized_pct)}</span></div><div class="l2">${p.qty} × ${price(p.price)} · entry ${price(p.entry)}</div></div>`).join('');
+  $('positions').innerHTML = ps.map(p => `<div class="pos"><div class="l1"><span>${esc(p.symbol)}</span><span class="${cls(p.unrealized)}">${money(p.unrealized, true)}${pct(p.unrealized_pct)}</span></div><div class="l2">${p.qty} × ${price(p.price)} = ${money(p.qty * p.price)} · cost ${money(p.qty * p.entry)} · entry ${price(p.entry)}</div><div class="l2">${p.chg_today_pct == null ? '' : 'today ' + (p.chg_today_pct > 0 ? '+' : '') + p.chg_today_pct + '% · '}${stopHtml(p)}</div></div>`).join('');
   const sc = d.schedule || {};
   $('sched').innerHTML = `Crypto bots hourly at :05 · last <b>${esc(sc.crypto_last || '—')}</b><br>Stock bots weekdays 15:45–21:45 · next <b>${esc(sc.stock_next || '—')}</b>`;
   const today = viennaDay(Date.now()) === viennaDay(ts);
   $('upd').textContent = viennaTime(ts) + (today ? '' : ' (' + viennaDay(ts) + ')');
   const s = $('stale');
   s.hidden = age <= STALE_MS;
-  if (!s.hidden) s.textContent = `⚠ Data is ${Math.floor(age / 3600000)} h old — the bots' publisher may be offline.`;
+  if (!s.hidden) s.textContent = `⚠ Data is ${Math.floor(age / 60000)} min old — the bots' publisher may be offline.`;
 }
 
 function show(which) { $('lock').hidden = which !== 'lock'; $('app').hidden = which !== 'app'; }

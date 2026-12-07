@@ -31,3 +31,5 @@ footer{text-align:center;color:var(--fg);font-size:13px;padding:6px 0 20px}foote
 .lock input{width:100%;font-size:17px;padding:13px 14px;margin:10px 0;border-radius:12px;border:1px solid var(--line);background:var(--bg2);color:var(--fg)}
 .lock button{width:100%;font-size:17px;font-weight:600;padding:13px;border:0;border-radius:12px;background:var(--up);color:#10201a}
 .msg{color:var(--down);min-height:20px;font-size:14px}
+
+.row2 .row{border-bottom:0}.asof{color:var(--muted);font-size:11px;margin:-4px 0 4px}.chg{font-size:13px;min-width:58px;text-align:right}
